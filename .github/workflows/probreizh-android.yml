@@ -1,0 +1,63 @@
+name: ProBreizh Android APK (test)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - probreizh/gps-bridge-v01
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probreizh-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: pubspec.yaml
+          cache: true
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-probreizh-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/settings.gradle.kts', 'android/build.gradle.kts', 'android/app/build.gradle.kts', 'pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-probreizh-gradle-
+      - name: Fetch dependencies
+        run: flutter pub get
+      - name: Build Android APK (retry transient Maven HTTP 429)
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            echo "Android build attempt ${attempt}/3"
+            if flutter build apk --release --no-pub; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Android build failed after three attempts"
+              exit 1
+            fi
+            echo "Build failed; waiting before retry (temporary network errors only)"
+            sleep $((attempt * 90))
+          done
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshcore-probreizh-android-test
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
